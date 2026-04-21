@@ -3,6 +3,30 @@ import react from "@vitejs/plugin-react";
 import { defineConfig } from "vite";
 import electron from "vite-plugin-electron/simple";
 
+function manualChunks(id: string) {
+	if (!id.includes("node_modules")) {
+		return undefined;
+	}
+
+	if (id.includes("/pixi.js/")) {
+		return "pixi";
+	}
+
+	if (id.includes("/react/") || id.includes("/react-dom/")) {
+		return "react-vendor";
+	}
+
+	if (
+		id.includes("/mediabunny/") ||
+		id.includes("/mp4box/") ||
+		id.includes("/@fix-webm-duration/fix/")
+	) {
+		return "video-processing";
+	}
+
+	return undefined;
+}
+
 // https://vitejs.dev/config/
 export default defineConfig({
 	plugins: [
@@ -61,13 +85,7 @@ export default defineConfig({
 			},
 		},
 		rollupOptions: {
-			output: {
-				manualChunks: {
-					pixi: ["pixi.js"],
-					"react-vendor": ["react", "react-dom"],
-					"video-processing": ["mediabunny", "mp4box", "@fix-webm-duration/fix"],
-				},
-			},
+			output: { manualChunks },
 		},
 		chunkSizeWarningLimit: 1000,
 	},

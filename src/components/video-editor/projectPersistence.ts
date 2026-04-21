@@ -258,14 +258,35 @@ export function deriveNextId(prefix: string, ids: string[]): number {
 	return max + 1;
 }
 
+function isBrowserSyntheticPath(value: string): boolean {
+	return /^\/?browser:\/\//i.test(value);
+}
+
+function isRemoteMediaUrl(value: string): boolean {
+	return /^(blob:|data:|https?:)/i.test(value);
+}
+
+function isLocalFilePath(value: string): boolean {
+	return (
+		/^[a-zA-Z]:[\\/]/.test(value) ||
+		value.startsWith("/") ||
+		/^\\\\[^\\]+\\[^\\]+/.test(value)
+	);
+}
+
 /**
- * Resolve a local file path to a URL the `<video>` element can load.
+ * Resolve a media source to a URL the `<video>` element can load.
  *
- * Prefers the local media HTTP server (works on all platforms regardless of
- * Chromium's `file://` restrictions).  Falls back to a `file://` URL if the
- * media server is unavailable.
+ * Prefers the local media HTTP server when available. For browser-managed
+ * synthetic paths, returns `null` if the backing bytes are no longer present
+ * instead of fabricating a broken `file://` URL.
  */
-export async function resolveVideoUrl(sourcePath: string): Promise<string> {
+export async function resolveVideoUrl(sourcePath: string): Promise<string | null> {
+	const decodedSourcePath = fromFileUrl(sourcePath);
+	if (isBrowserSyntheticPath(decodedSourcePath)) {
+		return null;
+	}
+
 	try {
 		const result = await window.electronAPI.getLocalMediaUrl(sourcePath);
 		if (result.success) {
@@ -274,7 +295,20 @@ export async function resolveVideoUrl(sourcePath: string): Promise<string> {
 	} catch {
 		// Media server unavailable — fall through to file:// URL.
 	}
-	return toFileUrl(sourcePath);
+
+	if (isBrowserSyntheticPath(sourcePath)) {
+		return null;
+	}
+
+	if (isRemoteMediaUrl(sourcePath)) {
+		return sourcePath;
+	}
+
+	if (isLocalFilePath(sourcePath) || /^file:\/\//i.test(sourcePath)) {
+		return toFileUrl(fromFileUrl(sourcePath));
+	}
+
+	return null;
 }
 
 export function validateProjectData(candidate: unknown): candidate is EditorProjectData {

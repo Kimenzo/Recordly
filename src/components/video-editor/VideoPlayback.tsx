@@ -64,6 +64,7 @@ import {
 	type SpringState,
 	stepSpringValue,
 } from "./videoPlayback/motionSmoothing";
+import { hasRenderableVideoPath } from "./videoPlayback/videoSource";
 
 function getContributedCursorStylesSignature() {
 	return extensionHost
@@ -214,7 +215,7 @@ function getEffectiveNativeAspectRatio(
 }
 
 interface VideoPlaybackProps {
-	videoPath: string;
+	videoPath: string | null;
 	onDurationChange: (duration: number) => void;
 	onPreviewReadyChange?: (ready: boolean) => void;
 	onTimeUpdate: (time: number) => void;
@@ -275,7 +276,7 @@ export interface VideoPlaybackRef {
 	app: Application | null;
 	videoSprite: Sprite | null;
 	videoContainer: Container | null;
-	containerRef: React.RefObject<HTMLDivElement>;
+	containerRef: React.RefObject<HTMLDivElement | null>;
 	play: () => Promise<void>;
 	pause: () => void;
 	refreshFrame: () => Promise<void>;
@@ -420,6 +421,7 @@ const VideoPlayback = forwardRef<VideoPlaybackRef, VideoPlaybackProps>(
 		const cursorClickBounceDurationRef = useRef(cursorClickBounceDuration);
 		const cursorSwayRef = useRef(cursorSway);
 		const lastEmittedClickTimeMsRef = useRef(-1);
+		const hasVideoSource = hasRenderableVideoPath(videoPath);
 
 		// Spring animation state for smooth zoom transitions
 		const springScaleRef = useRef<SpringState>(createSpringState(1));
@@ -2239,6 +2241,19 @@ const VideoPlayback = forwardRef<VideoPlaybackRef, VideoPlaybackProps>(
 					className="absolute inset-0 w-full h-full pointer-events-none"
 					style={{ zIndex: 1 }}
 				/>
+				{!hasVideoSource ? (
+					<div className="absolute inset-0 z-[2] flex items-center justify-center px-6 text-center">
+						<div className="max-w-sm rounded-[24px] border border-white/10 bg-black/65 px-6 py-5 shadow-[0_24px_80px_rgba(0,0,0,0.35)] backdrop-blur-md">
+							<div className="text-base font-semibold tracking-tight text-white">
+								No video loaded yet
+							</div>
+							<div className="mt-2 text-sm leading-6 text-white/70">
+								Open a project from the header, or start a recording, to bring
+								content into the editor.
+							</div>
+						</div>
+					</div>
+				) : null}
 				{/* Only render overlay after PIXI and video are fully initialized */}
 				{pixiReady && videoReady && (
 					<div
@@ -2433,7 +2448,7 @@ const VideoPlayback = forwardRef<VideoPlaybackRef, VideoPlaybackProps>(
 				)}
 				<video
 					ref={videoRef}
-					src={videoPath}
+					src={videoPath ?? undefined}
 					className="hidden"
 					preload="metadata"
 					playsInline
@@ -2442,6 +2457,10 @@ const VideoPlayback = forwardRef<VideoPlaybackRef, VideoPlaybackProps>(
 						onDurationChange(e.currentTarget.duration);
 					}}
 					onError={(e) => {
+						if (!hasVideoSource) {
+							return;
+						}
+
 						const mediaError = e.currentTarget.error;
 						const code = mediaError?.code;
 						const msg = mediaError?.message;

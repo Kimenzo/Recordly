@@ -10,37 +10,88 @@ import { useI18n } from "./contexts/I18nContext";
 import { ShortcutsProvider } from "./contexts/ShortcutsContext";
 import { loadAllCustomFonts } from "./lib/customFonts";
 
+function getWindowTypeFromLocation(): string {
+	const params = new URLSearchParams(window.location.search);
+	const queryType = params.get("windowType") || "";
+	if (queryType) {
+		return queryType;
+	}
+
+	const pathname = window.location.pathname.replace(/\/+$/, "") || "/";
+	switch (pathname) {
+		case "/":
+			return "hud-overlay";
+		case "/editor":
+		case "/projects":
+		case "/settings":
+		case "/extensions":
+		case "/export":
+			return "editor";
+		case "/hud-overlay":
+		case "/launch":
+		case "/record":
+			return "hud-overlay";
+		case "/source-selector":
+		case "/sources":
+			return "source-selector";
+		case "/countdown":
+			return "countdown";
+		case "/update-toast":
+			return "update-toast";
+		default:
+			return "editor";
+	}
+}
+
 export default function App() {
 	const [windowType, setWindowType] = useState("");
 	const { t } = useI18n();
 
 	useEffect(() => {
-		const params = new URLSearchParams(window.location.search);
-		const type = params.get("windowType") || "";
+		const syncWindowType = () => {
+			setWindowType(getWindowTypeFromLocation());
+		};
+
+		syncWindowType();
+		window.addEventListener("popstate", syncWindowType);
+
+		return () => {
+			window.removeEventListener("popstate", syncWindowType);
+		};
+	}, []);
+
+	useEffect(() => {
 		const isMacOS = /mac/i.test(navigator.platform);
-		setWindowType(type);
 
 		if (
-			type === "hud-overlay" ||
-			type === "source-selector" ||
-			type === "countdown" ||
-			(type === "update-toast" && isMacOS)
+			windowType === "hud-overlay" ||
+			windowType === "source-selector" ||
+			windowType === "countdown" ||
+			(windowType === "update-toast" && isMacOS)
 		) {
 			document.body.style.background = "transparent";
 			document.documentElement.style.background = "transparent";
 			document.getElementById("root")?.style.setProperty("background", "transparent");
+		} else {
+			document.body.style.background = "";
+			document.documentElement.style.background = "";
+			document.getElementById("root")?.style.removeProperty("background");
 		}
 
-		if (type === "hud-overlay" || type === "update-toast") {
+		if (windowType === "hud-overlay" || windowType === "update-toast") {
 			document.documentElement.style.overflow = "visible";
 			document.body.style.overflow = "visible";
 			document.getElementById("root")?.style.setProperty("overflow", "visible");
+		} else {
+			document.documentElement.style.overflow = "";
+			document.body.style.overflow = "";
+			document.getElementById("root")?.style.removeProperty("overflow");
 		}
 
 		loadAllCustomFonts().catch((error) => {
 			console.error("Failed to load custom fonts:", error);
 		});
-	}, []);
+	}, [windowType]);
 
 	useEffect(() => {
 		document.title =

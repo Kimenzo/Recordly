@@ -1,4 +1,10 @@
-/// <reference types="vite-plugin-electron/electron-env" />
+declare namespace Electron {
+	interface SourcesOptions {
+		types?: string[];
+		fetchWindowIcons?: boolean;
+		thumbnailSize?: { width: number; height: number };
+	}
+}
 
 // biome-ignore lint/style/noNamespace: NodeJS.ProcessEnv augmentation requires a namespace declaration.
 declare namespace NodeJS {
@@ -322,7 +328,7 @@ interface Window {
 			videoPath: string;
 			webcamPath?: string | null;
 			timeOffsetMs?: number;
-		}) => Promise<{ success: boolean }>;
+		} | null) => Promise<{ success: boolean }>;
 		getCurrentRecordingSession: () => Promise<{
 			success: boolean;
 			session?: { videoPath: string; webcamPath?: string | null; timeOffsetMs?: number };

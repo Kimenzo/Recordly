@@ -1,6 +1,16 @@
 import * as fc from "fast-check";
-import { describe, expect, it } from "vitest";
-import { fromFileUrl, normalizeProjectEditor, toFileUrl } from "./projectPersistence";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import {
+	fromFileUrl,
+	normalizeProjectEditor,
+	resolveVideoUrl,
+	toFileUrl,
+} from "./projectPersistence";
+
+afterEach(() => {
+	vi.unstubAllGlobals();
+	vi.restoreAllMocks();
+});
 
 describe("Audio path handling", () => {
 	describe("toFileUrl produces valid file:// URLs for audio paths", () => {
@@ -52,6 +62,38 @@ describe("Audio path handling", () => {
 			const recovered = fromFileUrl(fileUrl);
 			expect(recovered).toBe(originalPath);
 		});
+	});
+});
+
+describe("resolveVideoUrl", () => {
+	it("returns null for stale browser-managed recordings", async () => {
+		vi.stubGlobal("window", {
+			electronAPI: {
+				getLocalMediaUrl: vi.fn().mockResolvedValue({ success: false }),
+			},
+		} as any);
+
+		await expect(resolveVideoUrl("/browser://recordly/recording/stale-id.webm")).resolves.toBe(
+			null,
+		);
+		await expect(resolveVideoUrl("browser://recordly/recording/stale-id.webm")).resolves.toBe(
+			null,
+		);
+		await expect(
+			resolveVideoUrl("file:///browser%3A//recordly/recording/stale-id.webm"),
+		).resolves.toBeNull();
+	});
+
+	it("falls back to file:// for local paths when the media server is unavailable", async () => {
+		vi.stubGlobal("window", {
+			electronAPI: {
+				getLocalMediaUrl: vi.fn().mockResolvedValue({ success: false }),
+			},
+		} as any);
+
+		await expect(resolveVideoUrl("/Users/music/song.mp3")).resolves.toBe(
+			"file:///Users/music/song.mp3",
+		);
 	});
 });
 

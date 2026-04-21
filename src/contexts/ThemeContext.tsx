@@ -16,6 +16,19 @@ const THEME_STORAGE_KEY = "recordly.theme";
 
 const ThemeContext = createContext<ThemeContextValue | null>(null);
 
+function isElectronRuntime(): boolean {
+	if (typeof navigator === "undefined") {
+		return false;
+	}
+
+	return /electron/i.test(navigator.userAgent);
+}
+
+function getDefaultPreference(): ThemePreference {
+	// Web v1 defaults to dark so the browser experience matches the editor look.
+	return isElectronRuntime() ? "system" : "dark";
+}
+
 function getStoredPreference(): ThemePreference {
 	try {
 		const stored = globalThis.localStorage?.getItem(THEME_STORAGE_KEY);
@@ -25,7 +38,7 @@ function getStoredPreference(): ThemePreference {
 	} catch {
 		// Ignore storage errors
 	}
-	return "system";
+	return getDefaultPreference();
 }
 
 function resolveTheme(pref: ThemePreference): ResolvedTheme {

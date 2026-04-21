@@ -1447,12 +1447,13 @@ export default function VideoEditor() {
 				return false;
 			}
 
-			const project = candidate;
-			const sourcePath = fromFileUrl(project.videoPath);
-			const normalizedEditor = normalizeProjectEditor(project.editor);
+		const project = candidate;
+		const sourcePath = fromFileUrl(project.videoPath);
+		const normalizedEditor = normalizeProjectEditor(project.editor);
+		const sourceVideoUrl = await resolveVideoUrl(sourcePath);
 
-			try {
-				videoPlaybackRef.current?.pause();
+		try {
+			videoPlaybackRef.current?.pause();
 			} catch {
 				// no-op
 			}
@@ -1460,9 +1461,18 @@ export default function VideoEditor() {
 			setCurrentTime(0);
 			setDuration(0);
 
+			if (!sourceVideoUrl) {
+				setVideoSourcePath(null);
+				setVideoPath(null);
+				setCurrentProjectPath(null);
+				await window.electronAPI.clearCurrentVideoPath?.();
+				await window.electronAPI.setCurrentRecordingSession?.(null);
+				return false;
+			}
+
 			setError(null);
 			setVideoSourcePath(sourcePath);
-			setVideoPath(await resolveVideoUrl(sourcePath));
+			setVideoPath(sourceVideoUrl);
 			setCurrentProjectPath(path ?? null);
 			pendingFreshRecordingAutoZoomPathRef.current = null;
 			if (normalizedEditor.webcam.sourcePath) {
@@ -1694,6 +1704,10 @@ export default function VideoEditor() {
 					const smokeWebcamSourcePath = smokeExportConfig.webcamInputPath
 						? fromFileUrl(smokeExportConfig.webcamInputPath)
 						: null;
+					if (!sourceVideoUrl) {
+						setError("Smoke export input could not be loaded.");
+						return;
+					}
 					setVideoSourcePath(sourcePath);
 					setVideoPath(sourceVideoUrl);
 					setCurrentProjectPath(null);
@@ -1750,6 +1764,21 @@ export default function VideoEditor() {
 				if (sessionResult?.success && sessionResult.session?.videoPath) {
 					const sourcePath = fromFileUrl(sessionResult.session.videoPath);
 					const sourceVideoUrl = await resolveVideoUrl(sourcePath);
+					if (!sourceVideoUrl) {
+						await window.electronAPI.clearCurrentVideoPath?.();
+						await window.electronAPI.setCurrentRecordingSession?.(null);
+						setVideoSourcePath(null);
+						setVideoPath(null);
+						setCurrentProjectPath(null);
+						setLastSavedSnapshot(null);
+						pendingFreshRecordingAutoZoomPathRef.current = null;
+						setWebcam((prev) => ({
+							...prev,
+							enabled: false,
+							sourcePath: null,
+						}));
+						return;
+					}
 					setVideoSourcePath(sourcePath);
 					setVideoPath(sourceVideoUrl);
 					setCurrentProjectPath(null);
@@ -1769,6 +1798,21 @@ export default function VideoEditor() {
 				if (result.success && result.path) {
 					const sourcePath = fromFileUrl(result.path);
 					const sourceVideoUrl = await resolveVideoUrl(sourcePath);
+					if (!sourceVideoUrl) {
+						await window.electronAPI.clearCurrentVideoPath?.();
+						await window.electronAPI.setCurrentRecordingSession?.(null);
+						setVideoSourcePath(null);
+						setVideoPath(null);
+						setCurrentProjectPath(null);
+						setLastSavedSnapshot(null);
+						pendingFreshRecordingAutoZoomPathRef.current = null;
+						setWebcam((prev) => ({
+							...prev,
+							enabled: false,
+							sourcePath: null,
+						}));
+						return;
+					}
 					setVideoSourcePath(sourcePath);
 					setVideoPath(sourceVideoUrl);
 					setCurrentProjectPath(null);
@@ -1780,7 +1824,10 @@ export default function VideoEditor() {
 						sourcePath: null,
 					}));
 				} else {
-					setError("No video to load. Please record or select a video.");
+					// Web mode can legitimately start without a recording loaded yet.
+					setError(null);
+					setVideoSourcePath(null);
+					setVideoPath(null);
 				}
 			} catch (err) {
 				setError("Error loading video: " + String(err));
@@ -2032,8 +2079,13 @@ export default function VideoEditor() {
 		}
 
 		if (sourcePath !== videoSourcePath) {
+			const sourceVideoUrl = await resolveVideoUrl(sourcePath);
+			if (!sourceVideoUrl) {
+				toast.error("Selected source video is unavailable");
+				return;
+			}
 			setVideoSourcePath(sourcePath);
-			setVideoPath(await resolveVideoUrl(sourcePath));
+			setVideoPath(sourceVideoUrl);
 		}
 
 		await syncActiveVideoSource(sourcePath, webcam.sourcePath ?? null);
@@ -4596,12 +4648,9 @@ export default function VideoEditor() {
 												/>
 											)}
 											<motion.span
-												className="relative z-10"
-												animate={{
-													color: isActive
-														? "#2563EB"
-														: "hsl(var(--foreground))",
-												}}
+												className={`relative z-10 ${
+													isActive ? "text-[#2563EB]" : "text-foreground"
+												}`}
 												transition={{ duration: 0.14 }}
 											>
 												{typeof section.icon === "string" ? (
@@ -4892,7 +4941,7 @@ export default function VideoEditor() {
 												key={`${videoPath || "no-video"}:${previewVersion}`}
 												aspectRatio={aspectRatio}
 												ref={videoPlaybackRef}
-												videoPath={videoPath || ""}
+												videoPath={videoPath}
 												onDurationChange={setDuration}
 												onPreviewReadyChange={setIsPreviewReady}
 												onTimeUpdate={setCurrentTime}

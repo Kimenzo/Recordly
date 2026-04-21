@@ -506,7 +506,9 @@ export async function preloadCursorAssets() {
 						: (uploadedAsset?.url ?? systemAsset?.dataUrl);
 
 					if (!assetUrl) {
-						console.warn(`[CursorRenderer] No cursor image for: ${key}`);
+						if (key !== "not-allowed") {
+							console.warn(`[CursorRenderer] No cursor image for: ${key}`);
+						}
 						return null;
 					}
 
