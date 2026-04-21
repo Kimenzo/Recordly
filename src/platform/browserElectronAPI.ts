@@ -1,18 +1,11 @@
 import type { ProjectLibraryEntry } from "@/components/video-editor/ProjectBrowserDialog";
+import { browserMediaStore } from "./browserMediaStore";
 
 type BrowserProjectRecord = {
 	project: unknown;
 	name: string;
 	updatedAt: number;
 	thumbnailDataUrl: string | null;
-};
-
-type BrowserFileRecord = {
-	path: string;
-	name: string;
-	mimeType: string;
-	bytes: Uint8Array;
-	objectUrl?: string;
 };
 
 type BrowserState = {
@@ -54,7 +47,6 @@ const WINDOW_PATH_BY_TYPE: Record<RuntimeWindowType, string> = {
 	"update-toast": "/update-toast",
 };
 
-const registeredFiles = new Map<string, BrowserFileRecord>();
 let browserState = loadState();
 const selectedSourceListeners = new Set<(source: ProcessedDesktopSource | null) => void>();
 const recordingStateListeners = new Set<(state: { recording: boolean; sourceName: string }) => void>();
@@ -235,16 +227,36 @@ function createBrowserSource(sourceType: "screen" | "window"): ProcessedDesktopS
 		};
 }
 
-function isResolvablePath(path: string | null): path is string {
+function normalizeBrowserManagedPath(path: string): string {
+	const trimmed = path.trim();
+	if (!/^file:\/\//i.test(trimmed)) {
+		return trimmed;
+	}
+
+	try {
+		const url = new URL(trimmed);
+		const decodedPathname = decodeURIComponent(url.pathname);
+		if (/^\/?browser:\/\//i.test(decodedPathname)) {
+			return decodedPathname.replace(/^\//, "");
+		}
+	} catch {
+		// Keep the original path if it cannot be parsed as a file URL.
+	}
+
+	return trimmed;
+}
+
+async function isResolvablePath(path: string | null): Promise<boolean> {
 	if (!path) {
 		return false;
 	}
 
-	if (registeredFiles.has(path)) {
+	const normalizedPath = normalizeBrowserManagedPath(path);
+	if (await browserMediaStore.hasFile(normalizedPath)) {
 		return true;
 	}
 
-	return /^(blob:|data:|https?:|file:)/i.test(path);
+	return /^(blob:|data:|https?:|file:)/i.test(normalizedPath);
 }
 
 function navigateToWindowType(windowType: RuntimeWindowType, options: { replace?: boolean } = {}): void {
@@ -296,45 +308,6 @@ function emitRecordingStateChanged(recording: boolean, sourceName: string): void
 			// Ignore listener failures.
 		}
 	}
-}
-
-function registerBytes(path: string, name: string, bytes: Uint8Array, mimeType: string): void {
-	const existing = registeredFiles.get(path);
-	if (existing?.objectUrl) {
-		URL.revokeObjectURL(existing.objectUrl);
-	}
-
-	registeredFiles.set(path, {
-		path,
-		name,
-		mimeType,
-		bytes,
-	});
-}
-
-function ensureObjectUrl(path: string): string | null {
-	const record = registeredFiles.get(path);
-	if (!record) {
-		return null;
-	}
-
-	if (!record.objectUrl) {
-		const blob = new Blob([toArrayBuffer(record.bytes)], {
-			type: record.mimeType || "application/octet-stream",
-		});
-		record.objectUrl = URL.createObjectURL(blob);
-	}
-
-	return record.objectUrl;
-}
-
-function revokeRegisteredFiles(): void {
-	for (const record of registeredFiles.values()) {
-		if (record.objectUrl) {
-			URL.revokeObjectURL(record.objectUrl);
-		}
-	}
-	registeredFiles.clear();
 }
 
 function toArrayBuffer(bytes: ArrayBuffer | Uint8Array<ArrayBufferLike>): ArrayBuffer {
@@ -474,26 +447,25 @@ function guessMimeType(fileName: string): string {
 async function registerPickedFile(file: File, pathPrefix: string): Promise<string> {
 	const bytes = new Uint8Array(await file.arrayBuffer());
 	const path = createSyntheticPath(pathPrefix, file.name);
-	registerBytes(path, file.name, bytes, file.type || guessMimeType(file.name));
+	await browserMediaStore.registerFile({
+		path,
+		name: file.name,
+		mimeType: file.type || guessMimeType(file.name),
+		bytes,
+	});
 	return path;
 }
 
-function deleteRegisteredFile(path: string): void {
-	const record = registeredFiles.get(path);
-	if (record?.objectUrl) {
-		URL.revokeObjectURL(record.objectUrl);
-	}
-	registeredFiles.delete(path);
-}
-
 async function readBytesFromResource(resource: string): Promise<Uint8Array | null> {
-	if (registeredFiles.has(resource)) {
-		return registeredFiles.get(resource)?.bytes ?? null;
+	const normalizedResource = normalizeBrowserManagedPath(resource);
+	const browserBytes = await browserMediaStore.readBytes(normalizedResource);
+	if (browserBytes) {
+		return browserBytes;
 	}
 
-	if (resource.startsWith("blob:") || resource.startsWith("http:" ) || resource.startsWith("https:") || resource.startsWith("data:")) {
+	if (normalizedResource.startsWith("blob:") || normalizedResource.startsWith("http:") || normalizedResource.startsWith("https:") || normalizedResource.startsWith("data:")) {
 		try {
-			const response = await fetch(resource);
+			const response = await fetch(normalizedResource);
 			if (!response.ok) {
 				return null;
 			}
@@ -506,8 +478,8 @@ async function readBytesFromResource(resource: string): Promise<Uint8Array | nul
 	return null;
 }
 
-function getBinaryUrlResponse(path: string): { success: boolean; url?: string } {
-	const objectUrl = ensureObjectUrl(path);
+async function getBinaryUrlResponse(path: string): Promise<{ success: boolean; url?: string }> {
+	const objectUrl = await browserMediaStore.resolveUrl(normalizeBrowserManagedPath(path));
 	if (!objectUrl) {
 		return { success: false };
 	}
@@ -555,14 +527,6 @@ function updateWhisperPath(kind: "model" | "executable", path: string | null): v
 		browserState.whisperExecutablePath = path;
 	}
 	persistState();
-}
-
-function resolveRegisteredPathOrNull(path: string | null): string | null {
-	if (!path) {
-		return null;
-	}
-
-	return registeredFiles.has(path) ? path : null;
 }
 
 const missingMethods = new Set([
@@ -686,7 +650,7 @@ const browserElectronAPIImpl = {
 	},
 
 	async getCurrentVideoPath() {
-		return isResolvablePath(browserState.currentVideoPath)
+		return (await isResolvablePath(browserState.currentVideoPath))
 			? { success: true, path: browserState.currentVideoPath }
 			: { success: false, path: null };
 	},
@@ -710,15 +674,18 @@ const browserElectronAPIImpl = {
 	},
 
 	async getRecordedVideoPath() {
-		return browserState.currentVideoPath
+		return (await isResolvablePath(browserState.currentVideoPath))
 			? { success: true, path: browserState.currentVideoPath }
 			: { success: false, path: null };
 	},
 
 	async getWhisperSmallModelStatus() {
-		const path = resolveRegisteredPathOrNull(browserState.whisperModelPath);
+		const path = browserState.whisperModelPath
+			? normalizeBrowserManagedPath(browserState.whisperModelPath)
+			: null;
+		const exists = path ? await browserMediaStore.hasFile(path) : false;
 		return path
-			? { success: true, exists: true, path }
+			? { success: true, exists, path: exists ? path : null }
 			: { success: true, exists: false, path: null };
 	},
 
@@ -732,7 +699,7 @@ const browserElectronAPIImpl = {
 	async deleteWhisperSmallModel() {
 		const path = browserState.whisperModelPath;
 		if (path) {
-			deleteRegisteredFile(path);
+			await browserMediaStore.deleteFile(normalizeBrowserManagedPath(path));
 		}
 		updateWhisperPath("model", null);
 		return { success: true };
@@ -806,7 +773,12 @@ const browserElectronAPIImpl = {
 	async saveExportedVideo(videoData: ArrayBuffer | Uint8Array, fileName: string) {
 		const path = createSyntheticPath(BROWSER_EXPORT_PREFIX, fileName);
 		const bytes = videoData instanceof Uint8Array ? videoData : new Uint8Array(videoData);
-		registerBytes(path, fileName, bytes, guessMimeType(fileName));
+		await browserMediaStore.registerFile({
+			path,
+			name: fileName,
+			mimeType: guessMimeType(fileName),
+			bytes,
+		});
 		triggerDownload(bytes, fileName);
 		return { success: true, path };
 	},
@@ -814,7 +786,12 @@ const browserElectronAPIImpl = {
 	async writeExportedVideoToPath(videoData: ArrayBuffer | Uint8Array, targetPath: string) {
 		const name = targetPath.split(/[\\/]/).pop() || "export.webm";
 		const bytes = videoData instanceof Uint8Array ? videoData : new Uint8Array(videoData);
-		registerBytes(targetPath, name, bytes, guessMimeType(name));
+		await browserMediaStore.registerFile({
+			path: targetPath,
+			name,
+			mimeType: guessMimeType(name),
+			bytes,
+		});
 		triggerDownload(bytes, name);
 		return { success: true, path: targetPath };
 	},
@@ -822,7 +799,12 @@ const browserElectronAPIImpl = {
 	async storeRecordedVideo(videoData: ArrayBuffer | Uint8Array, fileName: string) {
 		const path = createSyntheticPath(BROWSER_RECORDING_PREFIX, fileName);
 		const bytes = videoData instanceof Uint8Array ? videoData : new Uint8Array(videoData);
-		registerBytes(path, fileName, bytes, guessMimeType(fileName));
+		await browserMediaStore.registerFile({
+			path,
+			name: fileName,
+			mimeType: guessMimeType(fileName),
+			bytes,
+		});
 		triggerDownload(bytes, fileName);
 		updateCurrentVideoPath(path);
 		updateCurrentRecordingSession({ videoPath: path, webcamPath: browserState.currentRecordingSession?.webcamPath ?? null });
@@ -832,25 +814,52 @@ const browserElectronAPIImpl = {
 	async storeMicrophoneSidecar(audioData: ArrayBuffer | Uint8Array, videoPath: string) {
 		const sidecarPath = `${videoPath}${BROWSER_SIDE_CAR_SUFFIX}`;
 		const bytes = audioData instanceof Uint8Array ? audioData : new Uint8Array(audioData);
-		registerBytes(sidecarPath, sidecarPath.split(/[\\/]/).pop() || "mic.webm", bytes, "audio/webm");
-		browserState.microphoneSidecars[videoPath] = sidecarPath;
+		const normalizedVideoPath = normalizeBrowserManagedPath(videoPath);
+		await browserMediaStore.registerFile({
+			path: sidecarPath,
+			name: sidecarPath.split(/[\\/]/).pop() || "mic.webm",
+			mimeType: "audio/webm",
+			bytes,
+		});
+		browserState.microphoneSidecars[normalizedVideoPath] = sidecarPath;
 		persistState();
 		return { success: true, path: sidecarPath };
 	},
 
 	async getVideoAudioFallbackPaths(videoPath: string) {
-		const sidecarPath = browserState.microphoneSidecars[videoPath];
+		const normalizedVideoPath = normalizeBrowserManagedPath(videoPath);
+		const sidecarPath =
+			browserState.microphoneSidecars[normalizedVideoPath] ??
+			browserState.microphoneSidecars[videoPath];
 		return { success: true, paths: sidecarPath ? [sidecarPath] : [] };
 	},
 
 	async deleteRecordingFile(filePath: string) {
-		deleteRegisteredFile(filePath);
-		if (browserState.currentVideoPath === filePath) {
+		const normalizedPath = normalizeBrowserManagedPath(filePath);
+		await browserMediaStore.deleteFile(normalizedPath);
+
+		const currentVideoPath = browserState.currentVideoPath
+			? normalizeBrowserManagedPath(browserState.currentVideoPath)
+			: null;
+		if (currentVideoPath === normalizedPath) {
 			updateCurrentVideoPath(null);
 		}
-		if (browserState.currentRecordingSession?.videoPath === filePath) {
+
+		const currentSessionVideoPath = browserState.currentRecordingSession?.videoPath
+			? normalizeBrowserManagedPath(browserState.currentRecordingSession.videoPath)
+			: null;
+		if (currentSessionVideoPath === normalizedPath) {
 			updateCurrentRecordingSession(null);
 		}
+
+		const sidecarPath = browserState.microphoneSidecars[filePath] ?? browserState.microphoneSidecars[normalizedPath];
+		if (sidecarPath) {
+			delete browserState.microphoneSidecars[filePath];
+			delete browserState.microphoneSidecars[normalizedPath];
+			await browserMediaStore.deleteFile(normalizeBrowserManagedPath(sidecarPath));
+			persistState();
+		}
+
 		return { success: true };
 	},
 
@@ -1066,7 +1075,7 @@ export function installBrowserElectronAPIShim(): Window["electronAPI"] {
 		return window.electronAPI;
 	}
 
-	window.addEventListener("beforeunload", revokeRegisteredFiles, { once: true });
+	window.addEventListener("beforeunload", browserMediaStore.revokeObjectUrls, { once: true });
 	window.electronAPI = browserElectronAPIProxy;
 	return window.electronAPI;
 }

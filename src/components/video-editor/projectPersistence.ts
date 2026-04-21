@@ -283,12 +283,12 @@ function isLocalFilePath(value: string): boolean {
  */
 export async function resolveVideoUrl(sourcePath: string): Promise<string | null> {
 	const decodedSourcePath = fromFileUrl(sourcePath);
-	if (isBrowserSyntheticPath(decodedSourcePath)) {
-		return null;
-	}
+	const normalizedSourcePath = isBrowserSyntheticPath(decodedSourcePath)
+		? decodedSourcePath.replace(/^\//, "")
+		: sourcePath;
 
 	try {
-		const result = await window.electronAPI.getLocalMediaUrl(sourcePath);
+		const result = await window.electronAPI.getLocalMediaUrl(normalizedSourcePath);
 		if (result.success) {
 			return result.url;
 		}
@@ -296,7 +296,7 @@ export async function resolveVideoUrl(sourcePath: string): Promise<string | null
 		// Media server unavailable — fall through to file:// URL.
 	}
 
-	if (isBrowserSyntheticPath(sourcePath)) {
+	if (isBrowserSyntheticPath(decodedSourcePath)) {
 		return null;
 	}
 

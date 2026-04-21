@@ -66,6 +66,24 @@ describe("Audio path handling", () => {
 });
 
 describe("resolveVideoUrl", () => {
+	it("resolves browser-managed recordings when browser media is available", async () => {
+		vi.stubGlobal("window", {
+			electronAPI: {
+				getLocalMediaUrl: vi.fn().mockResolvedValue({
+					success: true,
+					url: "blob:recordly-live",
+				}),
+			},
+		} as any);
+
+		await expect(resolveVideoUrl("browser://recordly/recording/live-id.webm")).resolves.toBe(
+			"blob:recordly-live",
+		);
+		await expect(
+			resolveVideoUrl("file:///browser%3A//recordly/recording/live-id.webm"),
+		).resolves.toBe("blob:recordly-live");
+	});
+
 	it("returns null for stale browser-managed recordings", async () => {
 		vi.stubGlobal("window", {
 			electronAPI: {
