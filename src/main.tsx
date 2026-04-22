@@ -1,6 +1,7 @@
 import React from "react";
 import ReactDOM from "react-dom/client";
 import { RootErrorBoundary } from "./components/RootErrorBoundary";
+import { BENTO_BRIDGE_CONTRACT_PURPOSE, BENTO_BRIDGE_CONTRACT_VERSION } from "../BentoBridge/src/protocol";
 import { installBrowserElectronAPIShim } from "./platform/browserElectronAPI";
 import "./index.css";
 
@@ -86,6 +87,30 @@ function ensureSpaRoute(): void {
 	window.history.replaceState({}, "", nextUrl);
 }
 
+function getBridgeContractError(): string | null {
+	const searchParams = new URLSearchParams(window.location.search);
+	if (searchParams.get("windowType") !== "editor") {
+		return null;
+	}
+
+	const versionParam = searchParams.get("bridgeContractVersion");
+	const purposeParam = searchParams.get("bridgePurpose");
+	if (versionParam === null && purposeParam === null) {
+		return null;
+	}
+
+	const version = Number(versionParam);
+	if (!Number.isFinite(version) || version !== BENTO_BRIDGE_CONTRACT_VERSION) {
+		return `Unsupported Recordly bridge contract version: ${String(versionParam || "missing")}. Expected ${BENTO_BRIDGE_CONTRACT_VERSION}.`;
+	}
+
+	if (purposeParam !== BENTO_BRIDGE_CONTRACT_PURPOSE) {
+		return `Unsupported Recordly bridge purpose: ${String(purposeParam || "missing")}. Expected ${BENTO_BRIDGE_CONTRACT_PURPOSE}.`;
+	}
+
+	return null;
+}
+
 function formatBootstrapError(error: unknown): string {
 	if (error instanceof Error) {
 		return error.stack || error.message || "Unknown startup error";
@@ -138,6 +163,11 @@ ensureSpaRoute();
 
 void (async () => {
 	try {
+		const bridgeContractError = getBridgeContractError();
+		if (bridgeContractError) {
+			throw new Error(bridgeContractError);
+		}
+
 		const [{ default: App }, { I18nProvider }, { ThemeProvider }] = await Promise.all([
 			import("./App.tsx"),
 			import("./contexts/I18nContext.tsx"),

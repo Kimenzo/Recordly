@@ -2,6 +2,20 @@ export const BENTO_BRIDGE_API_VERSION = 'v1' as const;
 export const BENTO_BRIDGE_API_PREFIX = '/api/recordly/v1' as const;
 export const BENTO_BRIDGE_NAME = 'BentoBridge' as const;
 export const BENTO_BRIDGE_PRODUCT_NAME = 'Recordly' as const;
+export const BENTO_BRIDGE_CONTRACT_VERSION = 1 as const;
+export const BENTO_BRIDGE_CONTRACT_PURPOSE = 'recorder' as const;
+
+export type BentoBridgeContractPurpose = typeof BENTO_BRIDGE_CONTRACT_PURPOSE;
+
+export interface BentoBridgeContract {
+	schemaVersion: typeof BENTO_BRIDGE_CONTRACT_VERSION;
+	purpose: BentoBridgeContractPurpose;
+}
+
+export const BENTO_BRIDGE_CONTRACT: BentoBridgeContract = {
+	schemaVersion: BENTO_BRIDGE_CONTRACT_VERSION,
+	purpose: BENTO_BRIDGE_CONTRACT_PURPOSE,
+};
 
 export type BentoBridgeMode = 'native' | 'ffmpeg';
 export type BentoBridgeEditorMode = 'compact' | 'full';
@@ -27,6 +41,7 @@ export interface BentoBridgeContext {
 }
 
 export interface BentoBridgeStartRecordingRequest {
+	contract: BentoBridgeContract;
 	source: BentoBridgeRecordingSource;
 	mode: BentoBridgeMode;
 	captureSystemAudio?: boolean;
@@ -37,6 +52,7 @@ export interface BentoBridgeStartRecordingRequest {
 }
 
 export interface BentoBridgeStartRecordingResponse {
+	contract: BentoBridgeContract;
 	sessionId: string;
 	state: 'recording' | 'queued';
 	outputPath?: string | null;
@@ -45,11 +61,13 @@ export interface BentoBridgeStartRecordingResponse {
 }
 
 export interface BentoBridgeStopRecordingRequest {
+	contract: BentoBridgeContract;
 	sessionId: string;
 	reason?: string;
 }
 
 export interface BentoBridgeStopRecordingResponse {
+	contract: BentoBridgeContract;
 	sessionId: string;
 	state: 'stopped' | 'saved';
 	outputPath: string;
@@ -58,6 +76,7 @@ export interface BentoBridgeStopRecordingResponse {
 }
 
 export interface BentoBridgeOpenEditorRequest {
+	contract: BentoBridgeContract;
 	sessionId?: string;
 	sourcePath?: string | null;
 	projectPath?: string | null;
@@ -67,12 +86,14 @@ export interface BentoBridgeOpenEditorRequest {
 }
 
 export interface BentoBridgeOpenEditorResponse {
+	contract: BentoBridgeContract;
 	state: 'opened';
 	mode: BentoBridgeEditorMode;
 	url?: string | null;
 }
 
 export interface BentoBridgeExportRequest {
+	contract: BentoBridgeContract;
 	sessionId?: string;
 	sourcePath?: string | null;
 	projectPath?: string | null;
@@ -85,6 +106,7 @@ export interface BentoBridgeExportRequest {
 }
 
 export interface BentoBridgeExportResponse {
+	contract: BentoBridgeContract;
 	state: 'exported';
 	format: BentoBridgeExportFormat;
 	outputPath: string;
@@ -94,6 +116,7 @@ export interface BentoBridgeExportResponse {
 export interface BentoBridgeHealthResponse {
 	ok: true;
 	apiVersion: typeof BENTO_BRIDGE_API_VERSION;
+	contract: BentoBridgeContract;
 	bridgeName: string;
 	productName: string;
 	ready: boolean;
@@ -102,6 +125,7 @@ export interface BentoBridgeHealthResponse {
 
 export interface BentoBridgeManifest {
 	apiVersion: typeof BENTO_BRIDGE_API_VERSION;
+	contract: BentoBridgeContract;
 	bridgeName: string;
 	productName: string;
 	transport: 'http' | 'http2';

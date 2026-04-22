@@ -1,5 +1,18 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { BENTO_BRIDGE_CONTRACT } from './protocol';
 import { resolveRecordlyEditorUrl } from './launcher';
+
+const portlessMocks = vi.hoisted(() => ({
+	resolvePortlessManagedUrl: vi.fn(),
+}));
+
+vi.mock('./portless', async () => {
+	const actual = await vi.importActual<typeof import('./portless')>('./portless');
+	return {
+		...actual,
+		resolvePortlessManagedUrl: portlessMocks.resolvePortlessManagedUrl,
+	};
+});
 
 describe('resolveRecordlyEditorUrl', () => {
 	const originalDevServerUrl = process.env.VITE_DEV_SERVER_URL;
@@ -21,11 +34,13 @@ describe('resolveRecordlyEditorUrl', () => {
 
 	afterEach(() => {
 		restoreEnvironment();
+		portlessMocks.resolvePortlessManagedUrl.mockReset();
 	});
 
 	it('builds an editor url from the provided base url', async () => {
 		const url = await resolveRecordlyEditorUrl(
 			{
+				contract: BENTO_BRIDGE_CONTRACT,
 				sessionId: 'session-123',
 				sourcePath: '/tmp/source.mp4',
 				projectPath: '/tmp/session-123.recordly',
@@ -49,6 +64,8 @@ describe('resolveRecordlyEditorUrl', () => {
 		expect(parsed.searchParams.get('sourcePath')).toBe('/tmp/source.mp4');
 		expect(parsed.searchParams.get('projectPath')).toBe('/tmp/session-123.recordly');
 		expect(parsed.searchParams.get('hidden')).toBe('1');
+		expect(parsed.searchParams.get('bridgeContractVersion')).toBe('1');
+		expect(parsed.searchParams.get('bridgePurpose')).toBe('recorder');
 		expect(parsed.searchParams.get('agentId')).toBe('agent-7');
 		expect(parsed.searchParams.get('taskId')).toBe('task-42');
 		expect(parsed.searchParams.get('triggeredBy')).toBe('theo');
@@ -56,10 +73,12 @@ describe('resolveRecordlyEditorUrl', () => {
 	});
 
 	it('prefers the Portless public url when available', async () => {
+		portlessMocks.resolvePortlessManagedUrl.mockResolvedValueOnce('https://recordly.localhost/');
 		process.env.PORTLESS_URL = 'https://recordly.localhost/';
 		process.env.VITE_DEV_SERVER_URL = 'http://localhost:5173/';
 
 		const url = await resolveRecordlyEditorUrl({
+			contract: BENTO_BRIDGE_CONTRACT,
 			sessionId: 'session-999',
 			projectPath: '/tmp/session-999.recordly',
 			mode: 'compact',
@@ -71,16 +90,24 @@ describe('resolveRecordlyEditorUrl', () => {
 		expect(parsed.searchParams.get('editorMode')).toBe('compact');
 		expect(parsed.searchParams.get('sessionId')).toBe('session-999');
 		expect(parsed.searchParams.get('projectPath')).toBe('/tmp/session-999.recordly');
+		expect(parsed.searchParams.get('bridgeContractVersion')).toBe('1');
+		expect(parsed.searchParams.get('bridgePurpose')).toBe('recorder');
 	});
 
 	it('falls back to the dev server url when Portless is unavailable', async () => {
 		process.env.VITE_DEV_SERVER_URL = 'http://localhost:5173/';
+		portlessMocks.resolvePortlessManagedUrl.mockResolvedValueOnce(null);
 
-		const url = await resolveRecordlyEditorUrl({ mode: 'compact' });
+		const url = await resolveRecordlyEditorUrl({
+			contract: BENTO_BRIDGE_CONTRACT,
+			mode: 'compact',
+		});
 		const parsed = new URL(url);
 
 		expect(`${parsed.origin}${parsed.pathname}`).toBe('http://localhost:5173/');
 		expect(parsed.searchParams.get('windowType')).toBe('editor');
 		expect(parsed.searchParams.get('editorMode')).toBe('compact');
+		expect(parsed.searchParams.get('bridgeContractVersion')).toBe('1');
+		expect(parsed.searchParams.get('bridgePurpose')).toBe('recorder');
 	});
 });

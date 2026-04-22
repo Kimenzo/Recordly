@@ -3,6 +3,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { ensurePackagedRendererServer } from '../../electron/rendererServer.ts';
 import type {
 	BentoBridgeContext,
+	BentoBridgeContract,
 	BentoBridgeEditorMode,
 	BentoBridgeOpenEditorRequest,
 } from './protocol';
@@ -60,8 +61,17 @@ function applyContextSearchParams(url: URL, context?: BentoBridgeContext): void 
 	}
 }
 
+function applyContractSearchParams(url: URL, contract?: BentoBridgeContract): void {
+	if (!contract) {
+		return;
+	}
+
+	url.searchParams.set('bridgeContractVersion', String(contract.schemaVersion));
+	url.searchParams.set('bridgePurpose', contract.purpose);
+}
+
 export async function resolveRecordlyEditorUrl(
-	request: Pick<BentoBridgeOpenEditorRequest, 'sessionId' | 'sourcePath' | 'projectPath' | 'mode' | 'hidden' | 'context'>,
+	request: Pick<BentoBridgeOpenEditorRequest, 'contract' | 'sessionId' | 'sourcePath' | 'projectPath' | 'mode' | 'hidden' | 'context'>,
 	options: RecordlyEditorLauncherOptions = {},
 ): Promise<string> {
 	const baseUrl = await resolveRendererBaseUrl(options);
@@ -87,6 +97,7 @@ export async function resolveRecordlyEditorUrl(
 		url.searchParams.set('hidden', '1');
 	}
 
+	applyContractSearchParams(url, request.contract);
 	applyContextSearchParams(url, request.context);
 	return url.toString();
 }

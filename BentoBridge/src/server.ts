@@ -4,9 +4,13 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import {
 	BENTO_BRIDGE_NAME,
+	BENTO_BRIDGE_CONTRACT,
+	BENTO_BRIDGE_CONTRACT_PURPOSE,
+	BENTO_BRIDGE_CONTRACT_VERSION,
 	BENTO_BRIDGE_PATHS,
 	BENTO_BRIDGE_PRODUCT_NAME,
 	type BentoBridgeContext,
+	type BentoBridgeContract,
 	type BentoBridgeEditorMode,
 	type BentoBridgeEnvelope,
 	type BentoBridgeErrorPayload,
@@ -31,6 +35,7 @@ const RECORDING_SESSION_MANIFEST_SUFFIX = '.recordly-session.json';
 
 interface BridgeSession {
 	sessionId: string;
+	contract: BentoBridgeContract;
 	state: SessionState;
 	mode: 'native' | 'ffmpeg';
 	source: BentoBridgeRecordingSource;
@@ -108,6 +113,7 @@ function getRecordingSessionManifestPath(videoPath: string): string {
 }
 
 async function persistRecordingSessionManifest(session: {
+	contract: BentoBridgeContract;
 	videoPath: string;
 	webcamPath?: string | null;
 	timeOffsetMs?: number;
@@ -119,7 +125,9 @@ async function persistRecordingSessionManifest(session: {
 	}
 
 	const manifest = {
-		version: 2 as const,
+		version: 3 as const,
+		bridgeContractVersion: session.contract.schemaVersion,
+		bridgePurpose: session.contract.purpose,
 		videoFileName: path.basename(session.videoPath),
 		webcamFileName: path.basename(session.webcamPath),
 		timeOffsetMs: typeof session.timeOffsetMs === 'number' && Number.isFinite(session.timeOffsetMs)
@@ -156,6 +164,23 @@ function isAuthorized(request: http.IncomingMessage, authToken: string | null): 
 	return (request.headers.authorization ?? '') === `Bearer ${authToken}`;
 }
 
+function isBridgeContract(value: unknown): value is BentoBridgeContract {
+	return Boolean(
+		value &&
+		typeof value === 'object' &&
+		(value as Partial<BentoBridgeContract>).schemaVersion === BENTO_BRIDGE_CONTRACT_VERSION &&
+		(value as Partial<BentoBridgeContract>).purpose === BENTO_BRIDGE_CONTRACT_PURPOSE,
+	);
+}
+
+function validateBridgeContract(value: unknown): BentoBridgeContract {
+	if (!isBridgeContract(value)) {
+		throw new Error(`Unsupported bridge contract. Expected ${BENTO_BRIDGE_CONTRACT_PURPOSE} schema version ${BENTO_BRIDGE_CONTRACT_VERSION}.`);
+	}
+
+	return BENTO_BRIDGE_CONTRACT;
+}
+
 function getRequestMode(value: unknown): BentoBridgeEditorMode {
 	return value === 'full' ? 'full' : 'compact';
 }
@@ -181,6 +206,7 @@ function validateSource(source: BentoBridgeRecordingSource): void {
 function createManifest(baseUrl: string, bridgeName: string, productName: string): BentoBridgeManifest {
 	return {
 		apiVersion: 'v1',
+		contract: BENTO_BRIDGE_CONTRACT,
 		bridgeName,
 		productName,
 		transport: 'http',
@@ -214,6 +240,7 @@ export async function startBentoBridgeServer(options: BentoBridgeServerOptions =
 				const health: BentoBridgeHealthResponse = {
 					ok: true,
 					apiVersion: 'v1',
+					contract: BENTO_BRIDGE_CONTRACT,
 					bridgeName,
 					productName,
 					ready: true,
@@ -235,6 +262,7 @@ export async function startBentoBridgeServer(options: BentoBridgeServerOptions =
 
 			if (requestUrl.pathname === BENTO_BRIDGE_PATHS.recordings.start && method === 'POST') {
 				const body = parseJsonBody<BentoBridgeStartRecordingRequest>(await readBody(request));
+				const contract = validateBridgeContract(body.contract);
 				validateSource(body.source);
 				const sessionId = randomUUID();
 				const mode: 'native' | 'ffmpeg' = body.mode;
@@ -242,6 +270,7 @@ export async function startBentoBridgeServer(options: BentoBridgeServerOptions =
 				const webcamPath = body.captureMicrophone ? buildArtifactsPath(artifactsRoot, 'webcam', sessionId, 'm4a') : null;
 				const session: BridgeSession = {
 					sessionId,
+					contract,
 					state: mode === 'ffmpeg' ? 'queued' : 'recording',
 					mode,
 					source: body.source,
@@ -254,6 +283,7 @@ export async function startBentoBridgeServer(options: BentoBridgeServerOptions =
 				sessions.set(sessionId, session);
 
 				const responseBody: BentoBridgeStartRecordingResponse = {
+					contract,
 					sessionId,
 					state: session.state === 'queued' ? 'queued' : 'recording',
 					outputPath,
@@ -266,13 +296,24 @@ export async function startBentoBridgeServer(options: BentoBridgeServerOptions =
 
 			if (requestUrl.pathname === BENTO_BRIDGE_PATHS.recordings.stop && method === 'POST') {
 				const body = parseJsonBody<BentoBridgeStopRecordingRequest>(await readBody(request));
+				const contract = validateBridgeContract(body.contract);
 				const session = sessions.get(body.sessionId);
 				if (!session) {
 					writeJsonResponse(response, 404, createEnvelope(false, undefined, createError('session_not_found', `No recording session found for ${body.sessionId}.`)));
 					return;
 				}
 
+				if (session.contract.schemaVersion !== contract.schemaVersion || session.contract.purpose !== contract.purpose) {
+					writeJsonResponse(
+						response,
+						409,
+						createEnvelope(false, undefined, createError('contract_mismatch', `Recording session ${body.sessionId} was created with a different bridge contract.`)),
+					);
+					return;
+				}
+
 				await persistRecordingSessionManifest({
+					contract,
 					videoPath: session.outputPath,
 					webcamPath: session.webcamPath,
 					timeOffsetMs: 0,
@@ -283,6 +324,7 @@ export async function startBentoBridgeServer(options: BentoBridgeServerOptions =
 				session.endedAt = Date.now();
 
 				const responseBody: BentoBridgeStopRecordingResponse = {
+					contract,
 					sessionId: session.sessionId,
 					state: 'saved',
 					outputPath: session.outputPath,
@@ -295,17 +337,20 @@ export async function startBentoBridgeServer(options: BentoBridgeServerOptions =
 
 			if (requestUrl.pathname === BENTO_BRIDGE_PATHS.editor.open && method === 'POST') {
 				const body = parseJsonBody<BentoBridgeOpenEditorRequest>(await readBody(request));
+				const contract = validateBridgeContract(body.contract);
 				const mode = getRequestMode(body.mode);
 				const sessionId = body.sessionId ?? randomUUID();
 				const url = await resolveRecordlyEditorUrl(
 					{
 						...body,
+						contract,
 						mode,
 						sessionId,
 					},
 					{ baseUrl: options.editorBaseUrl ?? null },
 				);
 				const responseBody: BentoBridgeOpenEditorResponse = {
+					contract,
 					state: 'opened',
 					mode,
 					url,
@@ -316,9 +361,19 @@ export async function startBentoBridgeServer(options: BentoBridgeServerOptions =
 
 			if (requestUrl.pathname === BENTO_BRIDGE_PATHS.exports.create && method === 'POST') {
 				const body = parseJsonBody<BentoBridgeExportRequest>(await readBody(request));
+				const contract = validateBridgeContract(body.contract);
 				const session = body.sessionId ? sessions.get(body.sessionId) : undefined;
 				if (body.sessionId && !session) {
 					writeJsonResponse(response, 404, createEnvelope(false, undefined, createError('session_not_found', `No recording session found for ${body.sessionId}.`)));
+					return;
+				}
+
+				if (session && (session.contract.schemaVersion !== contract.schemaVersion || session.contract.purpose !== contract.purpose)) {
+					writeJsonResponse(
+						response,
+						409,
+						createEnvelope(false, undefined, createError('contract_mismatch', `Recording session ${body.sessionId} was created with a different bridge contract.`)),
+					);
 					return;
 				}
 
@@ -327,6 +382,7 @@ export async function startBentoBridgeServer(options: BentoBridgeServerOptions =
 				const projectPath = body.projectPath ?? session?.projectPath ?? path.join('projects', `${sessionId}.recordly`);
 
 				const responseBody: BentoBridgeExportResponse = {
+					contract,
 					state: 'exported',
 					format: body.format,
 					outputPath,
